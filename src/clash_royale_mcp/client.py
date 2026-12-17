@@ -34,7 +34,10 @@ class ClashRoyaleClient:
         if hit and time.monotonic() - hit[0] < ttl:
             return hit[1]
 
-        resp = await self._http.get(path)
+        try:
+            resp = await self._http.get(path)
+        except httpx.HTTPError as e:
+            raise ClashRoyaleError(f"{type(e).__name__} on {path}") from e
         if resp.status_code != 200:
             try:
                 body = resp.json()
@@ -44,14 +47,21 @@ class ClashRoyaleClient:
             raise ClashRoyaleError(f"HTTP {resp.status_code} on {path} ({detail})")
 
         data = resp.json()
-        self._cache[path] = (time.monotonic(), data)
+        if ttl > 0:
+            self._cache[path] = (time.monotonic(), data)
         return data
 
     async def player(self, tag: str) -> dict:
         return await self._get(f"/players/{quote(normalize_tag(tag))}", ttl=60)
 
-    async def battle_log(self, tag: str) -> list:
-        return await self._get(f"/players/{quote(normalize_tag(tag))}/battlelog", ttl=60)
+    async def battle_log(self, tag: str, ttl: float = 60) -> list:
+        """ttl=0 skips the cache (used for bulk fetches that shouldn't be kept)."""
+        return await self._get(f"/players/{quote(normalize_tag(tag))}/battlelog", ttl=ttl)
+
+    async def top_players(self, limit: int = 200) -> list[dict]:
+        """Current season's global Path of Legend leaderboard."""
+        data = await self._get(f"/locations/global/pathoflegend/players?limit={limit}", ttl=3600)
+        return data.get("items", [])
 
     async def cards(self) -> dict:
         return await self._get("/cards", ttl=24 * 3600)

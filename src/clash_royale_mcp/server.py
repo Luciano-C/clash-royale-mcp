@@ -1,8 +1,11 @@
 """MCP server exposing a Clash Royale player's collection, deck and battles."""
 
 import argparse
+import asyncio
 import logging
 import os
+import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -13,8 +16,9 @@ from mcp.server.transport_security import TransportSecuritySettings
 from starlette.responses import PlainTextResponse
 
 from . import cards as cr
+from . import meta
 from .auth import CALLBACK_PATH, AuthConfig, GitHubOAuthProvider, api_keys_from_env, match_api_key
-from .client import client_from_env
+from .client import ClashRoyaleError, client_from_env
 
 # Load .env from the project root so it works no matter which cwd the MCP host uses.
 load_dotenv(Path(__file__).resolve().parents[2] / ".env")
@@ -33,7 +37,9 @@ mcp = MCPServer(
         "form exists for the card, and says whether the user has it unlocked; Champions "
         "(rarity 'champion') are separate cards, not hero forms. Use get_collection before "
         "suggesting decks so suggestions "
-        "fit the user's card levels, and analyze_deck to check a deck and get its copy link."
+        "fit the user's card levels, get_meta_decks for what top players are winning with "
+        "(and how ready the user is to play it), and analyze_deck to check a deck and get "
+        "its copy link."
     ),
     auth_server_provider=auth_provider,
     auth=auth_config.settings() if auth_config else None,
@@ -168,6 +174,62 @@ async def analyze_deck(card_names: list[str], tag: str | None = None) -> dict:
     p = await _client.player(_tag(tag))
     catalog = (await _client.cards())["items"]
     return cr.analyze_deck(card_names, p.get("cards", []), catalog)
+
+
+META_PLAYERS = 200
+META_TTL = 3600
+_meta_cache: dict[int, tuple[float, meta.Snapshot]] = {}
+
+
+async def _meta_snapshot(days: int) -> meta.Snapshot:
+    """Ranked decks from the top players' battle logs, rebuilt at most once an hour."""
+    hit = _meta_cache.get(days)
+    if hit and time.monotonic() - hit[0] < META_TTL:
+        return hit[1]
+    players = await _client.top_players(META_PLAYERS)
+    if not players:
+        raise ValueError("The Path of Legend leaderboard is empty (a new season may have just started)")
+    sem = asyncio.Semaphore(10)
+
+    async def fetch(tag: str) -> list:
+        async with sem:
+            try:
+                return await _client.battle_log(tag, ttl=0)
+            except ClashRoyaleError:
+                return []  # one unavailable log shouldn't sink the whole sample
+
+    logs = await asyncio.gather(*(fetch(p["tag"]) for p in players))
+    since = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y%m%dT%H%M%S.000Z")
+    snapshot = meta.collect(logs, since=since)
+    _meta_cache[days] = (time.monotonic(), snapshot)
+    return snapshot
+
+
+@mcp.tool()
+async def get_meta_decks(
+    tag: str | None = None,
+    sort_by: str = "popularity",
+    ready_only: bool = False,
+    days: int = 14,
+    top: int = 10,
+    min_games: int = 30,
+) -> dict:
+    """What the best players are playing right now, and what the user can play of it.
+
+    Aggregates the Path of Legend battles of the top 200 players over the last `days`
+    days into archetypes (decks sharing 6+ cards), each with games, usage share, win rate,
+    its most played variants and an in-game copy link. Each variant includes 'your_fit'
+    for the player: missing cards, Evolution/Hero forms it uses that they haven't
+    unlocked, and their card levels. sort_by: 'popularity', 'win_rate' (smoothed for small
+    samples) or 'fit' (best match with the collection first). ready_only keeps archetypes
+    with a variant the player can field as is ('ready': every card and form owned; levels
+    are reported separately). Archetypes with fewer than min_games games are left out.
+    The first call takes ~15 s; results are cached for an hour."""
+    snapshot = await _meta_snapshot(max(1, min(days, 30)))
+    p = await _client.player(_tag(tag))
+    catalog = (await _client.cards())["items"]
+    return meta.describe(snapshot, p.get("cards", []), catalog, top=max(1, min(top, 30)), sort_by=sort_by,
+                         ready_only=ready_only, min_games=max(1, min_games))
 
 
 def main() -> None:

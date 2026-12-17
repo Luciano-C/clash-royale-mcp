@@ -20,10 +20,29 @@ opens the deck in the game.
 | `get_battle_log` | Recent battles: mode, result, crowns, trophy change, and both decks with the forms played |
 | `get_card_catalog` | Every card in the game with rarity, elixir cost and type |
 | `analyze_deck` | For 8 card names: average elixir, 4-card cycle cost, card types, win conditions, levels, cards not owned, and an in-game copy link |
+| `get_meta_decks` | What the top 200 Path of Legend players are playing: archetypes with games, usage, win rate and their most played variants (with copy links), plus how ready you are to play each one. Options: `sort_by` (`popularity`, `win_rate`, `fit`), `ready_only`, `days`, `top`, `min_games` |
 
 All tools default to your own tag (`CLASHROYALE_PLAYER_TAG`), and each one also accepts a
 `tag` argument to look up any other player. Card names in `analyze_deck` are forgiving:
 `log` matches *The Log* and `pekka` matches *P.E.K.K.A*.
+
+### How `get_meta_decks` works
+
+It reads the global Path of Legend leaderboard, fetches the battle logs of the top 200
+players (about 15 s; the result is cached for an hour) and keeps their ranked battles from the
+last `days` days. A battle between two sampled players shows up in both logs, so it's counted
+once; both decks in each battle are counted, with the result. Each log only holds the last
+few dozen battles, so for top players the sample covers the last few days (around 4,000 battles).
+
+Decks that share at least 6 of their 8 cards are grouped into one **archetype**. Its variants
+are listed from most to least played, in their usual slot order, with the form played in each
+slot (e.g. `Royal Hogs (evo)`). For each variant, `your_fit` compares it with your collection:
+cards you don't have, Evolution/Hero forms it uses that you haven't unlocked, and your levels.
+`ready` means you have every card and form; levels are reported separately.
+
+Win rates are against other top players, so most sit near 50%. Sorting by `win_rate` pulls
+small samples towards 50% (as if each archetype had 20 more games, half won), and archetypes
+under `min_games` (default 30) are left out.
 
 ## Setup
 
@@ -265,8 +284,9 @@ thing independently across 3,670 card records
 ([API_NOTES.md](https://github.com/samaksh-bajaj/cr-deck-builder/blob/main/API_NOTES.md)).
 
 Notes:
-- **Champions** (rarity `champion`, e.g. Archer Queen) are separate cards, not Hero forms,
-  and always have `maxEvolutionLevel: 0`.
+- **Champions** (rarity `champion`, e.g. Archer Queen) are separate cards, not Hero forms.
+  They used to all have `maxEvolutionLevel: 0`, but as of December 2026 Archer Queen has an
+  Evolution (`maxEvolutionLevel: 1`), played in slot 3.
 - In the profile, these fields show **what the player owns, not what's equipped**. In the
   **battle log**, they reflect the form actually played in that match: a card with an
   unlocked Evolution shows no Evolution if it wasn't in an Evolution slot. `get_battle_log`
@@ -303,11 +323,13 @@ returns those cards as they are, with a `deck_note` saying how many the API gave
 src/clash_royale_mcp/
   client.py   # async Clash Royale API client: caching, tag normalization, errors
   cards.py    # level conversion, Evolution/Hero flags, deck analysis, copy links
+  meta.py     # ranked decks from top players' battle logs, archetypes, collection fit
   auth.py     # stateless OAuth 2.1 authorization server with GitHub login
   server.py   # MCP tools, stdio/HTTP entry point
 tests/
   test_auth.py   # end-to-end OAuth flow, replay, PKCE, allow-list, tampering, API keys
   test_cards.py  # level and form decoding, card lookup, deck analysis
+  test_meta.py   # battle de-duplication, archetype grouping, collection fit, sorting
 Dockerfile
 ```
 
