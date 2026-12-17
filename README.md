@@ -272,34 +272,23 @@ Notes:
   unlocked Evolution shows no Evolution if it wasn't in an Evolution slot. `get_battle_log`
   shows this, as in `Valkyrie (14, evo)`.
 
-### `currentDeck` can be missing the champion
+### `currentDeck` used to be missing the champion (fixed by Supercell)
 
-`GET /players/{tag}` sometimes returns only **7 cards** in `currentDeck`. The battle log for the
-same deck shows all 8, and the missing card is the champion.
+Until late 2026, `GET /players/{tag}` sometimes returned only **7 cards** in `currentDeck`, and
+the missing card was the champion. Deck order follows the in-game slots: **slot 1** is the
+Evolution slot, **slot 2** the Champion/Hero slot, and **slot 3** takes either. We saw it drop a
+Champion (Archer Queen) in slot 3 when slot 2 held a Hero (Ice Wizard);
+[cr-deck-builder](https://github.com/samaksh-bajaj/cr-deck-builder) found 77 of the top 300
+players' decks affected.
 
-Deck order follows the in-game slots: **slot 1** is the Evolution slot, **slot 2** the
-Champion/Hero slot, and **slot 3** takes either. What we've seen:
+A re-check on 2026-12-17 found it fixed: 146 of the top 150 Path of Legend players' decks
+came back complete, including 30 with the champion in slot 3 and one with a Hero in slot 2
+and a Champion in slot 3. The server used to rebuild the missing card from the battle log;
+that workaround has been removed.
 
-- Here, slot 2 held a **Hero** (Ice Wizard) and slot 3 held a **Champion** (Archer Queen).
-  The Hero was returned and the Champion was left out.
-- cr-deck-builder found 77 of the top 300 players' decks with 7 cards, none of which contained
-  a champion, and every champion in the complete decks was in slot 2. Their theory is that the
-  API drops a Hero in the champion slot. Our example points to the API dropping a champion
-  that **isn't in slot 2**. Both theories fit "a hero/champion slot combination the API can't
-  represent". There's no official statement from Supercell.
-
-**How the server handles it:** when `currentDeck` has fewer than 8 cards, `get_player` looks
-for the most recent battle whose deck contains **all** the profile's cards. It then rebuilds
-the deck in that battle's slot order and marks the recovered card:
-
-```json
-{ "name": "Archer Queen", "rarity": "champion", "level": 15, "source": "battle log (20261023T100220.000Z)" }
-```
-
-A `deck_note` field explains that the card was inferred. If no recent battle matches (for
-example, you changed the deck and haven't played with it yet), the server returns the 7 cards
-with a note saying the champion couldn't be recovered. Other projects simply discard these
-decks.
+Short decks still turn up occasionally (one with 7 cards that did include its champion, one
+with a single card), most likely from players partway through editing a deck. `get_player`
+returns those cards as they are, with a `deck_note` saying how many the API gave.
 
 ### Other notes
 
@@ -315,7 +304,7 @@ src/clash_royale_mcp/
   client.py   # async Clash Royale API client: caching, tag normalization, errors
   cards.py    # level conversion, Evolution/Hero flags, deck analysis, copy links
   auth.py     # stateless OAuth 2.1 authorization server with GitHub login
-  server.py   # MCP tools, champion recovery, stdio/HTTP entry point
+  server.py   # MCP tools, stdio/HTTP entry point
 tests/
   test_auth.py   # end-to-end OAuth flow, replay, PKCE, allow-list, tampering, API keys
   test_cards.py  # level and form decoding, card lookup, deck analysis

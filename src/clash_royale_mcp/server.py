@@ -58,34 +58,12 @@ async def get_player(tag: str | None = None) -> dict:
     deck = [cr.summarize_card(c) for c in p.get("currentDeck", [])]
     deck_note = None
     if len(deck) < 8:
-        # The profile omits the champion slot. Recover it from the most recent battle
-        # whose deck contains all the profile's cards, and flag it as inferred.
-        current_ids = {c["id"] for c in deck}
-        owned = {c["id"]: c for c in p.get("cards", [])}
-        for b in await _client.battle_log(p["tag"]):
-            used = b["team"][0].get("cards", [])
-            if len(used) == 8 and current_ids <= {c["id"] for c in used}:
-                # Battle decks keep the in-game slot order, which matters (slot 1 is the
-                # evolution slot, 2 the champion/hero slot), so rebuild the deck in it.
-                by_id = {c["id"]: c for c in deck}
-                deck = []
-                for c in used:
-                    card = by_id.get(c["id"])
-                    if card is None:
-                        card = cr.summarize_card(owned.get(c["id"], c))
-                        card["source"] = f"battle log ({b.get('battleTime')})"
-                    deck.append(card)
-                deck_note = (
-                    "The API omits the champion slot from the profile deck; cards marked "
-                    "with 'source' were taken from the latest battle using this deck and "
-                    "may be out of date if the deck changed since."
-                )
-                break
-        else:
-            deck_note = (
-                f"The API returned only {len(deck)} cards (the champion slot is not "
-                "reported) and no recent battle used this deck to recover it."
-            )
+        # Seen when a player is mid-way through editing a deck. Report what the API gave
+        # rather than guessing the rest from the battle log.
+        deck_note = (
+            f"The API returned only {len(deck)} of 8 cards for the current deck; "
+            "get_battle_log shows the decks actually played."
+        )
     return {
         "tag": p["tag"],
         "name": p["name"],
